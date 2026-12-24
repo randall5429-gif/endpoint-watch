@@ -2,6 +2,19 @@
 
 Endpoint Watch is a small, self-hosted dashboard that checks HTTP endpoints and shows their status, response time, and last 24 checks. It runs in a single Docker container with no runtime package dependencies.
 
+## Screenshots
+
+The demo shows two healthy endpoints and a background jobs endpoint returning HTTP 503.
+
+![Endpoint Watch desktop dashboard showing endpoint status, response times, and recent check history](docs/dashboard-desktop.png)
+
+<details>
+<summary>Mobile screenshot</summary>
+
+<img src="docs/dashboard-mobile.png" alt="Endpoint Watch mobile dashboard with status and check history stacked vertically" width="360">
+
+</details>
+
 ## Run with Docker Compose
 
 ```sh
