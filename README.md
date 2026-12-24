@@ -49,7 +49,7 @@ The demo shows two healthy endpoints and a background jobs endpoint returning HT
 
 ## Monitor your own endpoints
 
-Copy `.env.example` to `.env` and set `WATCH_TARGETS` to a JSON array of names and URLs reachable from inside the container. Replace the example URLs with your endpoints.
+Create a `.env` file and set `WATCH_TARGETS` to a JSON array of names and URLs reachable from inside the container. Replace the example URLs with your endpoints.
 
 ```dotenv
 HOST_PORT=8080
@@ -58,6 +58,27 @@ WATCH_TARGETS='[{"name":"Main site","url":"https://example.com/"},{"name":"API",
 ```
 
 Run `docker compose up --detach --wait` to apply the configuration. Each check sends a GET request with a five-second timeout. A 2xx response counts as up. For endpoints that redirect, configure the final destination URL.
+
+## Publish a container release
+
+After the workflows are on `main`, publish a stable GitHub Release from that branch with a tag matching `package.json`, such as `v1.0.0`. The publish workflow runs CI and then pushes the versioned runtime image to GitHub Container Registry for Linux AMD64 and ARM64. The image includes a software bill of materials and build provenance. Copy the tag or digest from the Actions run summary.
+
+## Deploy a released image
+
+Copy [compose.release.yaml](compose.release.yaml) to your Docker host and create a `.env` beside it. For a private package, authenticate with `docker login ghcr.io` using your GitHub username and a classic personal access token with `read:packages`. [GitHub Container Registry authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+
+```dotenv
+ENDPOINT_WATCH_IMAGE=ghcr.io/<owner>/endpoint-watch:1.0.0
+```
+
+Replace the sample reference with the image from your release. You can also set `WATCH_TARGETS` here. An image reference with `@sha256:…` pins the deployment to that exact build.
+
+```sh
+docker compose -f compose.release.yaml pull
+docker compose -f compose.release.yaml up --detach --wait
+```
+
+The dashboard listens on loopback at port 8080 by default. The release stack has its own named history volume. To roll back the runtime, set `ENDPOINT_WATCH_IMAGE` to the previous image reference and rerun the commands. The stack reuses its history volume.
 
 ## Operate the dashboard
 
@@ -73,7 +94,7 @@ docker build --target test --progress=plain .
 docker build --tag endpoint-watch .
 ```
 
-The test stage runs the integration tests inside Docker. The final runtime image contains the dashboard without the tests or demo targets. GitHub Actions also starts the demo stack, verifies outage recovery, and checks that history survives container replacement.
+The test stage runs the integration tests inside Docker. The final runtime image contains the dashboard files. GitHub Actions starts the demo stack, verifies outage recovery and history after container replacement, and smoke-tests the image-only deployment.
 
 For local development with Node.js 24, use `npm start` and `npm test`. Set `HISTORY_DB` to a writable SQLite file path if you want persistence outside Compose. Local runs use an in-memory database by default.
 
