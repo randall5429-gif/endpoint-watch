@@ -18,12 +18,11 @@ docker compose -f compose.demo.yaml up --build --detach --wait
 
 Open [localhost:8081](http://localhost:8081). This separate Compose project publishes the dashboard on loopback and reaches the demo targets by service name on its private network.
 
-```mermaid
-flowchart LR
-  Browser -->|localhost:8081| Dashboard
-  Dashboard -->|demo-targets:8080| Targets[Demo targets]
-  Dashboard <-->|Check history| History[(SQLite volume)]
-```
+| From | To | Connection |
+| --- | --- | --- |
+| Browser | Dashboard container | HTTP on the published port `localhost:8081` |
+| Dashboard | Demo targets container | HTTP to `demo-targets:8080` on the Compose network |
+| Dashboard | SQLite history | The named `history` volume mounted at `/data` |
 
 Stop and restart the target container to see the dashboard record an outage and recovery. It checks the targets every five seconds. The Background jobs endpoint deliberately returns HTTP 503.
 
