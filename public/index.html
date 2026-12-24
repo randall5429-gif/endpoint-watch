@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="description" content="Current status, response times, and recent HTTP checks.">
+    <title>Endpoint Watch</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/dashboard.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="page-header">
+        <span class="mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <h1>Endpoint Watch</h1>
+        <p>HTTP status and response times</p>
+      </header>
+
+      <section class="overview" aria-label="Status overview">
+        <div class="overview-main">
+          <p class="kicker">Service status</p>
+          <h2 id="summary" role="status">Loading checks…</h2>
+        </div>
+        <dl class="metrics">
+          <div><dt>Up</dt><dd id="up-count">–</dd></div>
+          <div><dt>Down</dt><dd id="down-count">–</dd></div>
+          <div><dt>Check interval</dt><dd id="check-interval">–</dd></div>
+        </dl>
+      </section>
+
+      <section class="endpoints" aria-labelledby="endpoints-heading">
+        <header class="section-header">
+          <h2 id="endpoints-heading">Monitored endpoints</h2>
+          <p id="last-updated"></p>
+        </header>
+        <p id="warning" class="warning" role="alert" hidden></p>
+        <ul id="endpoint-list" class="endpoint-list"></ul>
+        <noscript><p class="warning">Enable JavaScript to view endpoint status.</p></noscript>
+      </section>
+    </main>
+
+    <template id="endpoint-template">
+      <li class="endpoint">
+        <div class="endpoint-info">
+          <h3 class="endpoint-name"></h3>
+          <p class="response"></p>
+        </div>
+        <p class="state"><span class="state-dot" aria-hidden="true"></span><span class="state-label"></span></p>
+        <div class="history">
+          <div class="history-bars" role="img"></div>
+          <div class="history-labels" aria-hidden="true"><span>Older</span><span>Latest</span></div>
+        </div>
+      </li>
+    </template>
+  </body>
+</html>
