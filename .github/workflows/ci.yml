@@ -1,6 +1,10 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -10,8 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       COMPOSE_FILE: compose.demo.yaml
+      ENDPOINT_WATCH_IMAGE: endpoint-watch:ci
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Run tests in the Docker build
         run: docker build --target test --progress=plain .
       - name: Build and start the Compose demo
@@ -48,9 +55,18 @@ jobs:
           curl --fail --silent --show-error "$base_url/api/status" |
             jq --exit-status --arg checked_at "$outage_check" \
               'any(.endpoints[0].history[]; .checkedAt == $checked_at and .up == false)'
+      - name: Smoke test the image-only deployment
+        run: |
+          docker tag "$(docker compose images --quiet dashboard)" "$ENDPOINT_WATCH_IMAGE"
+          docker compose -f compose.release.yaml up --no-build --pull never --detach --wait --wait-timeout 45
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8080/healthz
       - name: Print container logs on failure
         if: failure()
-        run: docker compose logs
-      - name: Stop the container
+        run: |
+          docker compose logs
+          docker compose -f compose.release.yaml logs
+      - name: Stop the Compose projects
         if: always()
-        run: docker compose down --volumes
+        run: |
+          docker compose down --volumes
+          docker compose -f compose.release.yaml down --volumes
