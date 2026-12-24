@@ -1,0 +1,33 @@
+name: endpoint-watch-demo
+
+services:
+  dashboard:
+    build:
+      context: .
+      target: runtime
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-8081}:8080"
+    environment:
+      CHECK_INTERVAL_SECONDS: "5"
+      HISTORY_DB: /data/history/checks.sqlite
+      WATCH_TARGETS: >-
+        [
+          {"name":"Website","url":"http://demo-targets:8080/website"},
+          {"name":"Public API","url":"http://demo-targets:8080/api"},
+          {"name":"Background jobs","url":"http://demo-targets:8080/jobs"}
+        ]
+    read_only: true
+    volumes:
+      - history:/data
+    depends_on:
+      demo-targets:
+        condition: service_healthy
+
+  demo-targets:
+    build:
+      context: .
+      target: demo
+    read_only: true
+
+volumes:
+  history:

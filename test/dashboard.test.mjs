@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +21,7 @@ function close(server) {
   });
 }
 
-async function startDashboard(context, targets) {
+async function startDashboard(context, targets, { historyDb = '', minimumChecks = 1 } = {}) {
   const portReservation = createServer();
   const port = await listen(portReservation);
   await close(portReservation);
@@ -29,14 +32,16 @@ async function startDashboard(context, targets) {
       PORT: String(port),
       CHECK_INTERVAL_SECONDS: '5',
       WATCH_TARGETS: targets ? JSON.stringify(targets) : '',
+      HISTORY_DB: historyDb,
     },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   const exited = once(child, 'exit');
-  context.after(async () => {
-    child.kill();
-    await exited;
-  });
+  function stop() {
+    if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
+    return exited;
+  }
+  context.after(stop);
 
   let diagnostics = '';
   child.stderr.setEncoding('utf8').on('data', chunk => { diagnostics += chunk; });
@@ -45,13 +50,16 @@ async function startDashboard(context, targets) {
     try {
       const response = await fetch(`${baseUrl}/api/status`, { signal: AbortSignal.timeout(500) });
       const status = await response.json();
-      if (status.lastCycleAt) return { baseUrl, status };
+      if (status.lastCycleAt && status.endpoints.every(({ history }) => history.length >= minimumChecks)) {
+        return { baseUrl, status, stop };
+      }
     } catch {
       // The child may still be starting.
     }
     await delay(100);
   }
-  assert.fail(`The dashboard did not finish its first check cycle. ${diagnostics}`);
+  await stop();
+  assert.fail(`The dashboard did not reach the expected check count. ${diagnostics}`);
 }
 
 test('the default dashboard serves the UI and checks its own health endpoint', async context => {
@@ -100,4 +108,32 @@ test('upstream failures and redirects appear in history while dashboard health s
   const health = await fetch(`${baseUrl}/healthz`);
   assert.equal(health.status, 200);
   await health.text();
+});
+
+test('history survives a restart and follows the target when its position changes', async context => {
+  const directory = await mkdtemp(join(tmpdir(), 'endpoint-watch-test-'));
+  const historyDb = join(directory, 'checks.sqlite');
+  const fixture = createServer((request, response) => {
+    response.writeHead(request.url === '/ok' ? 204 : 503).end();
+  });
+  let first;
+  let restarted;
+  context.after(async () => {
+    await first?.stop();
+    await restarted?.stop();
+    if (fixture.listening) await close(fixture);
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const fixturePort = await listen(fixture);
+  const healthy = { name: 'Healthy', url: `http://127.0.0.1:${fixturePort}/ok` };
+  const unavailable = { name: 'Unavailable', url: `http://127.0.0.1:${fixturePort}/down` };
+  first = await startDashboard(context, [healthy, unavailable], { historyDb });
+  await first.stop();
+  restarted = await startDashboard(context, [unavailable, healthy], { historyDb, minimumChecks: 2 });
+
+  const originalUnavailable = first.status.endpoints[1].history[0];
+  const originalHealthy = first.status.endpoints[0].history[0];
+  assert.deepEqual(restarted.status.endpoints[0].history[0], originalUnavailable);
+  assert.deepEqual(restarted.status.endpoints[1].history[0], originalHealthy);
 });

@@ -1,6 +1,39 @@
 # Endpoint Watch
 
-Endpoint Watch is a small, self-hosted dashboard that checks HTTP endpoints and shows their status, response time, and last 24 checks. It runs in a single Docker container with no runtime package dependencies.
+Endpoint Watch is a Docker Compose project for monitoring HTTP services. The dashboard shows each endpoint’s status, response time, and last 24 checks. A named volume keeps the SQLite history when you replace the dashboard container.
+
+## Start the dashboard
+
+```sh
+docker compose up --build --detach --wait
+```
+
+Open [localhost:8080](http://localhost:8080). The default configuration monitors the dashboard’s own health endpoint. Stop the stack with `docker compose down`. The history volume is retained.
+
+## Try a container outage
+
+```sh
+docker compose -f compose.demo.yaml up --build --detach --wait
+```
+
+Open [localhost:8081](http://localhost:8081). This separate Compose project publishes the dashboard on loopback and reaches the demo targets by service name on its private network.
+
+```mermaid
+flowchart LR
+  Browser -->|localhost:8081| Dashboard
+  Dashboard -->|demo-targets:8080| Targets[Demo targets]
+  Dashboard <-->|Check history| History[(SQLite volume)]
+```
+
+Stop and restart the target container to see the dashboard record an outage and recovery. It checks the targets every five seconds. The Background jobs endpoint deliberately returns HTTP 503.
+
+```sh
+docker compose -f compose.demo.yaml stop demo-targets
+docker compose -f compose.demo.yaml start demo-targets
+docker compose -f compose.demo.yaml logs --tail 50 dashboard
+```
+
+Wait for the dashboard to show the outage before restarting the targets. Clean up with `docker compose -f compose.demo.yaml down`.
 
 ## Screenshots
 
@@ -15,16 +48,6 @@ The demo shows two healthy endpoints and a background jobs endpoint returning HT
 
 </details>
 
-## Run with Docker Compose
-
-```sh
-docker compose up --build --detach --wait
-```
-
-Open [http://localhost:8080](http://localhost:8080). The default configuration monitors the dashboard’s own health endpoint, so you can see a successful check immediately.
-
-Stop the dashboard with `docker compose down`.
-
 ## Monitor your own endpoints
 
 Copy `.env.example` to `.env` and set `WATCH_TARGETS` to a JSON array of names and URLs reachable from inside the container. Replace the example URLs with your endpoints.
@@ -35,15 +58,24 @@ CHECK_INTERVAL_SECONDS=15
 WATCH_TARGETS='[{"name":"Main site","url":"https://example.com/"},{"name":"API","url":"https://api.example.com/health"}]'
 ```
 
-Run `docker compose up --detach --wait` to apply the configuration. Each check sends a GET request with a five-second timeout. A 2xx response counts as up. For endpoints that redirect, configure the final destination URL. The dashboard stores the most recent checks in memory and starts a new history on restart.
+Run `docker compose up --detach --wait` to apply the configuration. Each check sends a GET request with a five-second timeout. A 2xx response counts as up. For endpoints that redirect, configure the final destination URL.
 
-## Container details
+## Operate the dashboard
 
-- **`GET /healthz`** reports whether the dashboard is serving requests. Docker uses it for the container health check.
-- **`GET /api/status`** returns endpoint names and check results as JSON.
-- The container runs as a non-root user, and Compose mounts its root filesystem read-only.
-- The dashboard and status API are accessible to anyone who can reach the published port. Restrict network access if the endpoint names and check results are private.
+- Docker calls `GET /healthz` to check the dashboard itself. An upstream outage appears in `GET /api/status` and the dashboard. A history write failure makes `/healthz` return HTTP 503.
+- `docker compose logs --tail 50 dashboard` shows endpoint status changes and storage failures.
+- The dashboard runs as a non-root user with a read-only root filesystem. Its SQLite database lives on the `history` volume. Use one dashboard instance per volume.
+- Anyone who can reach the published port can view the dashboard and status API. Restrict network access if your endpoint names or check results are private.
 
-## Local development
+## Build and test
 
-With Node.js 24 installed, run `npm start` to open the dashboard on port 8080 and `npm test` to run the integration tests. GitHub Actions runs the tests, builds the image, and checks the running container through its published port.
+```sh
+docker build --target test --progress=plain .
+docker build --tag endpoint-watch .
+```
+
+The test stage runs the integration tests inside Docker. The final runtime image contains the dashboard without the tests or demo targets. GitHub Actions also starts the demo stack, verifies outage recovery, and checks that history survives container replacement.
+
+For local development with Node.js 24, use `npm start` and `npm test`. Set `HISTORY_DB` to a writable SQLite file path if you want persistence outside Compose. Local runs use an in-memory database by default.
+
+The GitHub Languages bar counts the Dockerfile and Compose YAML. The dashboard uses Node.js, HTML, CSS, and JavaScript.

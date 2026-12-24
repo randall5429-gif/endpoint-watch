@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { performance } from 'node:perf_hooks';
+import { openHistory } from './history.mjs';
 
 const HISTORY_LENGTH = 24;
 const TIMEOUT_MS = 5_000;
@@ -40,13 +42,13 @@ function readTargets(raw, port) {
   });
 }
 
-async function checkEndpoint(url) {
+async function checkEndpoint(url, signal) {
   const checkedAt = new Date().toISOString();
   const start = performance.now();
   try {
     const response = await fetch(url, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
     });
     const latencyMs = Math.round(performance.now() - start);
     await response.body?.cancel().catch(() => {});
@@ -83,10 +85,16 @@ function sendJson(response, status, body) {
 
 const port = readInteger(process.env.PORT, 8080, 'PORT', 1, 65_535);
 const intervalSeconds = readInteger(process.env.CHECK_INTERVAL_SECONDS, 15, 'CHECK_INTERVAL_SECONDS', 5, 3600);
-const endpoints = readTargets(process.env.WATCH_TARGETS, port).map(endpoint => ({
-  ...endpoint,
-  history: [],
-}));
+const configuredTargets = readTargets(process.env.WATCH_TARGETS, port);
+const historyStore = openHistory(process.env.HISTORY_DB || ':memory:', HISTORY_LENGTH);
+const occurrences = new Map();
+const endpoints = configuredTargets.map(endpoint => {
+  const identity = JSON.stringify([endpoint.name, String(endpoint.url)]);
+  const occurrence = occurrences.get(identity) ?? 0;
+  occurrences.set(identity, occurrence + 1);
+  const key = createHash('sha256').update(`${identity}:${occurrence}`).digest('hex');
+  return { ...endpoint, key, history: historyStore.read(key) };
+});
 
 const assets = new Map(await Promise.all([
   ['/', 'index.html', 'text/html; charset=utf-8'],
@@ -97,17 +105,40 @@ const assets = new Map(await Promise.all([
   { type, body: await readFile(new URL(`./public/${filename}`, import.meta.url)) },
 ])));
 
-let lastCycleAt = null;
+const shutdownController = new AbortController();
+let lastCycleAt = endpoints.flatMap(({ history }) => history.slice(-1).map(sample => sample.checkedAt))
+  .sort().at(-1) ?? null;
 let timer;
-let stopping = false;
+let historyUnavailable = false;
 
 async function checkAll() {
-  const results = await Promise.all(endpoints.map(endpoint => checkEndpoint(endpoint.url)));
-  for (const [index, endpoint] of endpoints.entries()) {
-    endpoint.history = [...endpoint.history.slice(1 - HISTORY_LENGTH), results[index]];
+  const results = await Promise.all(endpoints.map(({ url }) => checkEndpoint(url, shutdownController.signal)));
+  if (shutdownController.signal.aborted) return;
+
+  try {
+    historyStore.append(endpoints.map(({ key }, index) => [key, results[index]]));
+    historyUnavailable = false;
+    for (const [index, endpoint] of endpoints.entries()) {
+      const result = results[index];
+      if (endpoint.history.at(-1)?.up !== result.up) {
+        console.log(JSON.stringify({
+          event: 'endpoint_status_changed',
+          endpoint: endpoint.name,
+          up: result.up,
+          statusCode: result.statusCode,
+          error: result.error,
+          checkedAt: result.checkedAt,
+        }));
+      }
+      endpoint.history = [...endpoint.history.slice(1 - HISTORY_LENGTH), result];
+    }
+    lastCycleAt = new Date().toISOString();
+  } catch (error) {
+    historyUnavailable = true;
+    console.error(JSON.stringify({ event: 'history_write_failed', message: error.message }));
   }
-  lastCycleAt = new Date().toISOString();
-  if (!stopping) timer = setTimeout(checkAll, intervalSeconds * 1000);
+
+  timer = setTimeout(checkAll, intervalSeconds * 1000);
 }
 
 const server = createServer((request, response) => {
@@ -117,7 +148,11 @@ const server = createServer((request, response) => {
   }
 
   const route = request.url.split('?', 1)[0];
-  if (route === '/healthz') return sendJson(response, 200, { status: 'ok' });
+  if (route === '/healthz') {
+    return historyUnavailable
+      ? sendJson(response, 503, { status: 'degraded', error: 'History storage unavailable' })
+      : sendJson(response, 200, { status: 'ok' });
+  }
   if (route === '/api/status') {
     return sendJson(response, 200, {
       intervalSeconds,
@@ -138,9 +173,11 @@ server.listen(port, '0.0.0.0', () => {
 });
 
 function shutdown() {
-  stopping = true;
+  if (shutdownController.signal.aborted) return;
+  shutdownController.abort();
   clearTimeout(timer);
   server.close();
+  historyStore.close();
 }
 
 process.once('SIGINT', shutdown);
