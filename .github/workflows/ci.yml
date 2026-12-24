@@ -1,0 +1,56 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: compose.demo.yaml
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests in the Docker build
+        run: docker build --target test --progress=plain .
+      - name: Build and start the Compose demo
+        run: docker compose up --build --detach --wait --wait-timeout 90
+      - name: Verify outage recovery and persisted history
+        shell: bash
+        run: |
+          base_url=http://127.0.0.1:8081
+          expected='[[true,200],[true,204],[false,503]]'
+
+          check_status() {
+            for attempt in {1..20}; do
+              if curl --fail --silent --show-error --max-time 3 "$base_url/api/status" |
+                jq --exit-status --argjson expected "$1" \
+                  '[.endpoints[].history[-1] | select(. != null) | [.up, .statusCode]] == $expected' > /dev/null; then
+                return 0
+              fi
+              sleep 1
+            done
+            curl --fail --silent --show-error "$base_url/api/status"
+            return 1
+          }
+
+          check_status "$expected"
+          docker compose stop demo-targets
+          check_status '[[false,null],[false,null],[false,null]]'
+          outage_check=$(curl --fail --silent --show-error "$base_url/api/status" |
+            jq --raw-output '.endpoints[0].history[-1].checkedAt')
+          curl --fail --silent --show-error "$base_url/healthz"
+          docker compose start demo-targets
+          check_status "$expected"
+          docker compose up --detach --no-deps --force-recreate --wait --wait-timeout 30 dashboard
+          check_status "$expected"
+          curl --fail --silent --show-error "$base_url/api/status" |
+            jq --exit-status --arg checked_at "$outage_check" \
+              'any(.endpoints[0].history[]; .checkedAt == $checked_at and .up == false)'
+      - name: Print container logs on failure
+        if: failure()
+        run: docker compose logs
+      - name: Stop the container
+        if: always()
+        run: docker compose down --volumes
