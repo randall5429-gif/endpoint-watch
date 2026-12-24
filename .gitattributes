@@ -1,0 +1,9 @@
+# Scope GitHub's Languages bar to the Dockerfile and Compose manifests.
+/Dockerfile linguist-detectable
+/compose.yaml linguist-detectable
+/compose.demo.yaml linguist-detectable
+/server.mjs -linguist-detectable
+/history.mjs -linguist-detectable
+/public/** -linguist-detectable
+/demo/** -linguist-detectable
+/test/** -linguist-detectable
