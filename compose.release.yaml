@@ -1,0 +1,22 @@
+name: endpoint-watch-release
+
+services:
+  dashboard:
+    image: "${ENDPOINT_WATCH_IMAGE:?Set ENDPOINT_WATCH_IMAGE to a released image tag or digest}"
+    ports:
+      - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8080}:8080"
+    environment:
+      WATCH_TARGETS: "${WATCH_TARGETS:-}"
+      CHECK_INTERVAL_SECONDS: "${CHECK_INTERVAL_SECONDS:-15}"
+      HISTORY_DB: /data/history/checks.sqlite
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - history:/data
+    restart: unless-stopped
+
+volumes:
+  history:
